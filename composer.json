@@ -1,0 +1,61 @@
+{
+    "name": "ashtra/laravel-log-lens",
+    "description": "Fast, safe log viewer for Laravel. Indexed pagination and streaming search for multi-GB log files.",
+    "keywords": [
+        "laravel",
+        "log",
+        "logs",
+        "log-viewer",
+        "logging"
+    ],
+    "type": "library",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Ashutosh Kharat"
+        }
+    ],
+    "require": {
+        "php": "^8.0.2",
+        "ext-mbstring": "*",
+        "guzzlehttp/guzzle": "^7.2|^8.0",
+        "illuminate/console": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/contracts": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/http": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/mail": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/routing": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/support": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/validation": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "illuminate/view": "^9.0|^10.0|^11.0|^12.0|^13.0",
+        "dragonmantank/cron-expression": "^3.1"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^7.0|^8.0|^9.0|^10.0|^11.0",
+        "phpunit/phpunit": "^9.5.10|^10.5|^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Ashtra\\LogLens\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Ashtra\\LogLens\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Ashtra\\LogLens\\LogLensServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true
+    }
+}

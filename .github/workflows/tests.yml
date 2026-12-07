@@ -1,0 +1,54 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Laravel 9 (end of life, still supported by this package)
+          - { php: '8.0', laravel: '9.*', testbench: '7.*', phpunit: '9.*' }
+          - { php: '8.2', laravel: '9.*', testbench: '7.*', phpunit: '9.*' }
+          # Laravel 10
+          - { php: '8.1', laravel: '10.*', testbench: '8.*', phpunit: '10.*' }
+          - { php: '8.3', laravel: '10.*', testbench: '8.*', phpunit: '10.*' }
+          # Laravel 11
+          - { php: '8.2', laravel: '11.*', testbench: '9.*', phpunit: '11.*' }
+          - { php: '8.4', laravel: '11.*', testbench: '9.*', phpunit: '11.*' }
+          # Laravel 12
+          - { php: '8.2', laravel: '12.*', testbench: '10.*', phpunit: '11.*' }
+          - { php: '8.4', laravel: '12.*', testbench: '10.*', phpunit: '12.*' }
+          # Laravel 13
+          - { php: '8.3', laravel: '13.*', testbench: '11.*', phpunit: '12.*' }
+          - { php: '8.5', laravel: '13.*', testbench: '11.*', phpunit: '12.*' }
+
+    name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, json
+          coverage: none
+
+      # Old Laravel lines have published advisories; Composer refuses to install them by default.
+      # Only for testing compatibility here. Apps on these versions should upgrade.
+      - name: Allow end-of-life Laravel in this test job
+        if: matrix.laravel == '9.*' || matrix.laravel == '10.*'
+        run: composer config audit.block-insecure false
+
+      - name: Install dependencies
+        run: |
+          composer require "laravel/framework:${{ matrix.laravel }}" --no-update --no-interaction
+          composer require "orchestra/testbench:${{ matrix.testbench }}" "phpunit/phpunit:${{ matrix.phpunit }}" --dev --no-update --no-interaction
+          composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Run tests
+        run: vendor/bin/phpunit
