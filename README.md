@@ -1,5 +1,8 @@
 # Laravel Log Lens
 
+[![Latest version](https://img.shields.io/packagist/v/ashtra/laravel-log-lens)](https://packagist.org/packages/ashtra/laravel-log-lens)
+[![Tests](https://github.com/AshutoshKharat/laravel-log-lens/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/AshutoshKharat/laravel-log-lens/actions/workflows/tests.yml)
+
 A log viewer for Laravel that stays fast on multi-GB files and hides secrets and personal data.
 
 ![Log entries with level counts and a timeline](art/entries.png)
