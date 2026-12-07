@@ -17,6 +17,9 @@ class PiiScannerTest extends TestCase
     public static function pii(): array
     {
         return [
+            'email with a typo after the domain' => ['user ravi.kumar@example.com1 sent', 'email', 'user [REDACTED:email]@example.com1'],
+            'email followed by underscore' => ['export ravi.kumar@example.com_2026.csv', 'email', 'export [REDACTED:email]@example.com_2026'],
+            'encoded email with a typo' => ['GET /u?e=ravi.kumar%40example.com1', 'email', '[REDACTED:email]%40example.com1'],
             'email keeps the domain' => ['user email ravi.kumar+test@example.co.in sent', 'email', '[REDACTED:email]@example.co.in'],
             'indian mobile' => ['call 9876543210 now', 'phone', 'call [REDACTED:phone] now'],
             'indian mobile with code' => ['call +91 98765-43210 now', 'phone', 'call [REDACTED:phone] now'],

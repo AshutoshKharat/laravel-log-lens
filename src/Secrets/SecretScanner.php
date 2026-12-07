@@ -89,7 +89,7 @@ final class SecretScanner
         ],
     ];
 
-    private const RULES_VERSION = 'v2'; // v2: e-mail "%40", lower case PAN
+    private const RULES_VERSION = 'v3'; // v2: e-mail "%40", lower case PAN. v3: e-mail with a digit or "_" after the domain
 
     /** Personal data rules (opt-in per rule, see config "pii"). */
     public const PII_RULES = ['email', 'phone', 'pan', 'aadhaar', 'card'];
@@ -102,10 +102,11 @@ final class SecretScanner
         'email' => [
             'keywords' => ['@', '%40'], 'ci' => true,
             // Only the part before "@" is hidden, so the domain stays useful for debugging.
+            // No word boundary at the end: a typo like "name@example.com1" is still an e-mail.
             // Request logs often carry e-mails URL-encoded ("%40"), so that form is covered too.
             'patterns' => [
-                '/(?<![A-Za-z0-9._%+-])(?<s>[A-Za-z0-9._%+-]{1,64})@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/',
-                '/(?<![A-Za-z0-9._+-])(?<s>[A-Za-z0-9._+-]{1,64})%40[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/i',
+                '/(?<![A-Za-z0-9._%+-])(?<s>[A-Za-z0-9._%+-]{1,64})@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}/',
+                '/(?<![A-Za-z0-9._+-])(?<s>[A-Za-z0-9._+-]{1,64})%40[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}/i',
             ],
             'requires' => ['/@/', '/%40/i'],
         ],
