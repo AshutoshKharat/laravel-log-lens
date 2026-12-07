@@ -156,8 +156,8 @@
         </footer>
 
         <footer id="search-more" class="pager" hidden>
-            <button type="button" class="btn" id="more">Load more results</button>
-            <span id="search-info" class="muted"></span>
+            <button type="button" class="btn" id="more">Keep searching</button>
+            <span class="muted">Search stopped before this page was complete.</span>
         </footer>
     </main>
 </div>

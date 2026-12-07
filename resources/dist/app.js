@@ -27,14 +27,15 @@
         seenBaseline: {}, // fileId -> newest issue time at the start of this visit
         timeline: null,
         rangeStack: [], // earlier time ranges, for "Zoom out"
-        count: null,    // match counts per level during a search: { key, levels, total, done, progress }
+        count: null,    // match counts per level during a search: { key, start, levels, marks, done, progress }
         since: '',    // quick range, relative to the newest entry in the file
         from: '',     // custom range (log time, as written in the file)
         to: '',
         readBytes: 0,
         skippedBytes: 0,
         canScanSecrets: false,
-        cursor: null,
+        search: { start: null, marks: [], total: null }, // marks: [matches before it, cursor], learned from visited pages
+        step: { cursor: null, skip: 0, want: 0 },        // what is left to fetch for the current search page
         canDownload: false,
         canDelete: false,
         levels: null,
@@ -132,6 +133,21 @@
         if (!on) box.querySelectorAll('.skeleton').forEach(function (n) { n.remove(); });
     }
 
+    // fetch() that waits out the rate limit (429) instead of failing.
+    // res.wait: pause before asking again while the file is indexed. A quick "still indexing" answer
+    // means another request is doing the work, so each loop starts at most one request per 1.5 s.
+    function get(url, options, onLimit) {
+        var started = Date.now();
+        return fetch(url, options).then(function (res) {
+            res.wait = Math.max(150, 1500 - (Date.now() - started));
+            var seconds = parseInt(res.headers.get('Retry-After'), 10) || 5;
+            if (res.status !== 429 || seconds > 120 || (options.method || 'GET') !== 'GET') return res; // never repeat a delete later
+            if (onLimit) onLimit(seconds);
+            return new Promise(function (resolve) { setTimeout(resolve, seconds * 1000); })
+                .then(function () { return get(url, options, onLimit); });
+        });
+    }
+
     function request(url, options) {
         if (state.controller) state.controller.abort();
         state.controller = new AbortController();
@@ -140,14 +156,18 @@
         options.headers = Object.assign({ 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, options.headers || {});
         options.credentials = 'same-origin';
 
-        return track(fetch(url, options)).then(function (res) {
+        return track(get(url, options, function (seconds) {
+            var text = 'Too many requests. Continuing in ' + seconds + ' seconds…';
+            showStatus(text, 0, true);
+            setTimeout(function () { if ($('status-text').textContent === text) showStatus(null); }, seconds * 1000);
+        })).then(function (res) {
             return res.json().catch(function () { return {}; }).then(function (data) {
                 if (!res.ok && res.status !== 202) {
                     var msg = data.message || ('Request failed (' + res.status + ')');
                     if (data.errors) msg = Object.values(data.errors).flat().join(' ');
                     throw new Error(msg);
                 }
-                return { status: res.status, data: data };
+                return { status: res.status, data: data, wait: res.wait };
             });
         });
     }
@@ -251,7 +271,7 @@
 
     function refreshView() {
         if (state.view === 'issues') { if (state.issueKey) loadIssue(state.issueKey); else loadIssues(); return; }
-        if (state.mode === 'list') loadEntries(); else runSearch(true);
+        if (state.mode === 'list') loadEntries(); else runSearch();
     }
 
     /* ---------- entries ---------- */
@@ -270,7 +290,7 @@
             if (token !== state.token) return;
             if (res.data.indexing) {
                 showStatus('Indexing file… ' + Math.round(res.data.progress * 100) + '%', res.data.progress, false);
-                setTimeout(function () { if (token === state.token) loadEntries(); }, 150);
+                setTimeout(function () { if (token === state.token) loadEntries(); }, res.wait);
                 return;
             }
             showStatus(null);
@@ -408,7 +428,7 @@
 
     // Separate from request(): opening an entry must not cancel the list or a running search.
     function fetchFull(fileId, n, offset) {
-        return track(fetch(apiUrl('/' + fileId + '/entries/' + n, { offset: offset }), {
+        return track(get(apiUrl('/' + fileId + '/entries/' + n, { offset: offset }), {
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
         })).then(function (res) {
@@ -564,6 +584,7 @@
 
     function renderPager(total) {
         $('pager').hidden = state.view !== 'entries';
+        $('pager').querySelector('[data-go="last"]').disabled = false;
         $('page-input').value = state.page;
         $('page-input').max = state.lastPage;
         $('last-page').textContent = state.lastPage.toLocaleString();
@@ -579,85 +600,123 @@
         if (typeof where === 'number') p = Math.min(Math.max(1, where), state.lastPage);
         if (p === state.page && typeof where !== 'number') return;
         state.page = p;
-        loadEntries();
+        if (state.mode === 'list') loadEntries(); else loadSearchPage();
     }
 
     /* ---------- search ---------- */
 
-    function runSearch(fresh) {
+    function runSearch() {
         if (!state.file) return;
-        var token = fresh ? ++state.token : state.token;
-        if (fresh) {
-            syncHash();
-            state.cursor = null;
-            state.found = 0;
-            state.readBytes = 0;
-            state.skippedBytes = 0;
-            $('entries').replaceChildren();
-            listLoading(true);
-            $('search-more').hidden = true;
-            $('pager').hidden = true;
-        }
+        state.search = { start: null, marks: [], total: null };
+        $('entries').replaceChildren();
+        $('pager').hidden = true;
+        loadSearchPage();
+    }
+
+    // Starts at the nearest known place before the page and skips the matches in between.
+    function loadSearchPage() {
+        var token = ++state.token;
         showError('');
-        searchStep(token, state.perPage);
+        syncHash();
+        $('search-more').hidden = true;
+        listLoading(true);
+        state.found = 0;
+        state.readBytes = 0;
+        state.skippedBytes = 0;
+        var before = (state.page - 1) * state.perPage;
+        var count = currentCount();
+        var from = [0, state.search.start];
+        state.search.marks.concat(count ? count.marks[state.level || 'all'] || [] : []).forEach(function (m) {
+            if (m[0] <= before && m[0] > from[0]) from = m;
+        });
+        state.step = { cursor: from[1], skip: before - from[0], want: state.perPage };
+        searchStep(token);
     }
 
     // Keep calling the server (each call is time boxed) until a page is filled or the file is done.
-    function searchStep(token, want) {
+    function searchStep(token) {
         var secrets = state.mode === 'secrets';
+        var step = state.step;
         var url = secrets
-            ? apiUrl('/' + state.file.id + '/secrets', rangeParams({ cursor: state.cursor, limit: want }))
-            : apiUrl('/' + state.file.id + '/search', rangeParams({ q: state.query, level: state.level, cursor: state.cursor, limit: want }));
+            ? apiUrl('/' + state.file.id + '/secrets', rangeParams({ cursor: step.cursor, limit: step.want }))
+            : apiUrl('/' + state.file.id + '/search', rangeParams({ q: state.query, level: state.level, cursor: step.cursor, limit: step.want, skip: step.skip || null }));
         request(url).then(function (res) {
             if (token !== state.token) return;
             var d = res.data;
             if (d.indexing) {
                 showStatus('Indexing file… ' + Math.round(d.progress * 100) + '%', d.progress, true);
-                setTimeout(function () { if (token === state.token) searchStep(token, want); }, 150);
+                setTimeout(function () { if (token === state.token) searchStep(token); }, res.wait);
                 return;
             }
             if (secrets && state.levels === null) loadLevelsQuietly();
-            if (!secrets) startCount();
-            if (d.entries.length) renderEntries(d.entries, true);
+            if (!secrets) {
+                // All pages and the count start at the same byte, so new log lines do not shift the pages.
+                if (state.search.start === null) state.search.start = d.start;
+                startCount();
+            }
+            if (d.entries.length) renderEntries(d.entries, state.found > 0);
             state.found += d.entries.length;
             state.readBytes += d.scanned_bytes || 0;
             state.skippedBytes += d.skipped_bytes || 0;
-            state.cursor = d.next_cursor;
-            var left = want - d.entries.length;
-            var done = d.next_cursor === null;
+            step = state.step = { cursor: d.next_cursor, skip: d.skip_left || 0, want: step.want - d.entries.length };
 
-            if (!done && left > 0) {
+            if (step.cursor !== null && step.want > 0) {
                 showStatus((secrets ? 'Scanning for secrets… ' : 'Searching… ') + Math.round(d.progress * 100) + '% of file', d.progress, true);
-                searchStep(token, left);
+                searchStep(token);
                 return;
             }
             showStatus(null);
+            if (step.cursor !== null) {
+                state.search.marks.push([state.page * state.perPage, step.cursor]);
+            } else {
+                state.search.total = state.page * state.perPage - step.want - step.skip;
+                if (state.found === 0 && state.page > 1) { // past the end: show the real last page
+                    state.page = Math.max(1, Math.ceil(state.search.total / state.perPage));
+                    loadSearchPage();
+                    return;
+                }
+            }
             if (state.found === 0) renderEntries([], false);
-            $('search-more').hidden = false;
-            $('more').hidden = done;
-            $('search-info').textContent = resultText(done ? (secrets ? ' (whole file scanned)' : ' (whole file searched)') : ' so far');
+            $('page-input').value = state.page;
+            renderSearchPager();
         }).catch(handleError);
     }
 
-    function resultText(suffix) {
-        var n = (state.found || 0).toLocaleString();
+    // The running or finished count, if it belongs to the search on screen.
+    function currentCount() {
+        var c = state.count;
+        return state.mode === 'search' && c && c.key === countKey() && c.start === state.search.start ? c : null;
+    }
+
+    // Until the count is done the last page is not known: "Page 1 of 12+".
+    function renderSearchPager() {
+        var count = currentCount();
+        var counted = !count ? 0 : state.level ? count.levels[state.level] || 0
+            : Object.values(count.levels).reduce(function (a, b) { return a + b; }, 0);
+        var total = state.search.total;
+        if (total === null && count && count.done && !count.failed) total = counted;
+        var exact = total !== null;
+        if (!exact) total = Math.max(counted, (state.page - 1) * state.perPage + state.found);
+        var last = Math.max(1, Math.ceil(total / state.perPage));
+        var full = state.step.cursor !== null && state.step.want === 0;
+        state.lastPage = !exact && full ? Math.max(last, state.page + 1) : last;
+
+        $('pager').hidden = state.view !== 'entries';
+        $('pager').querySelector('[data-go="last"]').disabled = !exact;
+        $('page-input').max = state.lastPage;
+        $('last-page').textContent = last.toLocaleString() + (exact ? '' : '+');
         var io = '';
         if (state.readBytes || state.skippedBytes) {
             io = ' · read ' + formatBytes(state.readBytes) + (state.skippedBytes ? ', skipped ' + formatBytes(state.skippedBytes) + ' with the index' : '');
         }
-        if (state.mode === 'search' && state.count && state.count.key === countKey()) {
-            var total = Object.values(state.count.levels).reduce(function (a, b) { return a + b; }, 0);
-            if (state.level) total = state.count.levels[state.level] || 0;
-            var of = state.count.done ? total.toLocaleString() : total.toLocaleString() + '+';
-            return n + ' shown of ' + of + ' matches' + (state.level ? ' (' + state.level + ')' : '') + io;
-        }
-        return (state.mode === 'secrets' ? n + ' entries with secrets' : n + ' matches') + suffix + io;
+        $('total').textContent = total.toLocaleString() + (exact ? '' : '+')
+            + (state.mode === 'secrets' ? ' entries with secrets' : ' matches' + (state.level ? ' (' + state.level + ')' : '')) + io;
     }
 
     // Switches between the normal list, text search and the secret scan.
     function setMode(mode) {
         state.mode = mode;
-        state.cursor = null;
+        state.page = 1;
         if (mode !== 'search') {
             state.query = '';
             $('search-input').value = '';
@@ -669,10 +728,7 @@
             stopCount();
             state.levels = null;
         }
-        if (mode === 'list') {
-            $('search-more').hidden = true;
-            state.page = 1;
-        }
+        if (mode === 'list') $('search-more').hidden = true;
     }
 
     /* ---------- match counts for the chips ---------- */
@@ -686,11 +742,11 @@
 
     function startCount() {
         var key = countKey();
-        if (state.count && state.count.key === key) return; // already counting or done for this search
+        if (currentCount()) return; // already counting or done for this search
         var token = ++countToken;
-        state.count = { key: key, levels: {}, done: false, progress: 0 };
+        state.count = { key: key, start: state.search.start, levels: {}, marks: {}, done: false, progress: 0 };
         renderLevels();
-        countStep(token, key, null);
+        countStep(token, key, state.search.start);
     }
 
     function stopCount() {
@@ -700,17 +756,32 @@
 
     function countStep(token, key, cursor) {
         var url = apiUrl('/' + state.file.id + '/search/count', rangeParams({ q: state.query, cursor: cursor }));
-        fetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
-            .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+        get(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+            .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d, wait: r.wait }; }); })
             .then(function (res) {
                 if (token !== countToken || !state.count || state.count.key !== key) return;
-                if (res.status === 202) { setTimeout(function () { countStep(token, key, cursor); }, 300); return; }
+                if (res.status === 202) { setTimeout(function () { countStep(token, key, cursor); }, res.wait); return; }
                 if (res.status !== 200) { state.count.done = true; state.count.failed = true; renderLevels(); return; }
+                // Bookmarks count from the start of this call: add the matches counted before it.
+                Object.keys(res.d.marks || {}).forEach(function (l) {
+                    var before = l === 'all' ? Object.values(state.count.levels).reduce(function (a, b) { return a + b; }, 0) : state.count.levels[l] || 0;
+                    state.count.marks[l] = (state.count.marks[l] || []).concat(res.d.marks[l].map(function (m) { return [before + m[0], m[1]]; }));
+                });
                 Object.keys(res.d.levels || {}).forEach(function (l) { state.count.levels[l] = (state.count.levels[l] || 0) + res.d.levels[l]; });
                 state.count.progress = res.d.progress || 0;
                 state.count.done = res.d.next_cursor === null;
                 renderLevels();
-                if (!$('search-more').hidden) $('search-info').textContent = resultText(state.cursor === null ? '' : ' so far');
+                if (!state.count.done) {
+                    // Also a bookmark where each call stopped, so no gap is longer than one call.
+                    var all = 0;
+                    LEVELS.forEach(function (l) {
+                        var n = state.count.levels[l] || 0;
+                        all += n;
+                        (state.count.marks[l] = state.count.marks[l] || []).push([n, res.d.next_cursor]);
+                    });
+                    (state.count.marks.all = state.count.marks.all || []).push([all, res.d.next_cursor]);
+                }
+                if (!$('pager').hidden && currentCount()) renderSearchPager();
                 if (!state.count.done) countStep(token, key, res.d.next_cursor);
             })
             .catch(function () { /* counts are extra; the search itself still works */ });
@@ -718,7 +789,7 @@
 
     function loadLevelsQuietly() {
         state.levels = {};
-        fetch(apiUrl('/' + state.file.id + '/entries', rangeParams({ per_page: 1 })), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        get(apiUrl('/' + state.file.id + '/entries', rangeParams({ per_page: 1 })), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) { if (d.levels) { state.levels = d.levels; renderLevels(); } })
             .catch(function () { /* level chips are optional during search */ });
@@ -746,7 +817,7 @@
             if (token !== state.token) return;
             if (res.data.indexing) {
                 showStatus('Indexing file… ' + Math.round(res.data.progress * 100) + '%', res.data.progress, false);
-                setTimeout(function () { if (token === state.token) loadIssues(); }, 150);
+                setTimeout(function () { if (token === state.token) loadIssues(); }, res.wait);
                 return;
             }
             showStatus(null);
@@ -874,7 +945,7 @@
             if (token !== state.token) return;
             var d = res.data;
             if (d.indexing) {
-                setTimeout(function () { if (token === state.token) loadIssue(key); }, 150);
+                setTimeout(function () { if (token === state.token) loadIssue(key); }, res.wait);
                 return;
             }
             listLoading(false);
@@ -894,7 +965,7 @@
                 $('search-input').value = d.query;
                 setMode('search');
                 state.query = d.query;
-                runSearch(true);
+                runSearch();
             });
             head.appendChild(all);
             if (state.canManageIssues) {
@@ -953,12 +1024,12 @@
         var token = ++timelineToken;
         var url = apiUrl('/' + state.file.id + '/timeline', rangeParams({ buckets: 60 }));
         $('timeline').classList.add('loading');
-        track(fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' }))
+        track(get(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' }))
             .finally(function () { if (token === timelineToken) $('timeline').classList.remove('loading'); })
-            .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+            .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d, wait: r.wait }; }); })
             .then(function (res) {
                 if (token !== timelineToken) return;
-                if (res.status === 202) { setTimeout(function () { if (token === timelineToken) loadTimeline(); }, 400); return; }
+                if (res.status === 202) { setTimeout(function () { if (token === timelineToken) loadTimeline(); }, res.wait); return; }
                 if (res.status !== 200) { $('timeline').hidden = true; return; }
                 state.timeline = res.d;
                 renderTimeline();
@@ -1266,7 +1337,7 @@
         if (state.since) p.set('since', state.since);
         if (state.from) p.set('from', state.from);
         if (state.to) p.set('to', state.to);
-        if (state.view === 'entries' && state.mode === 'list' && state.page > 1) p.set('p', String(state.page));
+        if (state.view === 'entries' && state.mode !== 'secrets' && state.page > 1) p.set('p', String(state.page));
         Object.keys(extra || {}).forEach(function (k) { p.set(k, extra[k]); });
         return p.toString();
     }
@@ -1311,11 +1382,11 @@
             $('range-from').value = state.from.replace(' ', 'T');
             $('range-to').value = state.to.replace(' ', 'T');
         }
-        if (h.page) state.page = h.page;
         updateRangeButtons();
         if (h.view === 'issues') { setView('issues'); state.issueKey = h.issue || null; }
         if (h.query) { $('search-input').value = h.query; setMode('search'); state.query = h.query; }
         else if (h.secrets && $('scan-secrets')) setMode('secrets');
+        if (h.page && state.mode !== 'secrets') state.page = h.page;
     }
 
     function showPinned(entry) {
@@ -1391,7 +1462,7 @@
         if (state.mode === 'secrets') { stopWork(); setMode('list'); loadEntries(); return; }
         if (state.view === 'issues') setView('entries');
         setMode('secrets');
-        runSearch(true);
+        runSearch();
     });
     // One on/off switch. Starts from the saved choice, else the system setting.
     var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -1408,7 +1479,12 @@
     });
     if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', syncThemeSwitch);
     syncThemeSwitch();
-    $('more').addEventListener('click', function () { runSearch(false); });
+    $('more').addEventListener('click', function () { // continue a stopped search
+        $('search-more').hidden = true;
+        showError('');
+        if (state.found === 0) listLoading(true);
+        searchStep(++state.token);
+    });
 
     // Time filter. Quick ranges apply at once; a custom range applies with the button.
     function applyRange() {
@@ -1486,9 +1562,11 @@
     });
     $('status-stop').addEventListener('click', function () {
         stopWork();
+        if (state.mode === 'list' || state.view === 'issues') return;
+        if (state.found === 0) $('entries').replaceChildren(); // rows of the page before
         $('search-more').hidden = false;
-        $('more').hidden = state.cursor === null;
-        $('search-info').textContent = resultText(' so far (stopped)');
+        $('page-input').value = state.page;
+        renderSearchPager();
     });
     $('delete').addEventListener('click', deleteFile);
 

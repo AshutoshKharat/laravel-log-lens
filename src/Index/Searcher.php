@@ -26,6 +26,7 @@ final class Searcher
         private EntryReader $reader,
         private int $chunkSize = 4194304,
         private ?SecretScanner $secrets = null,
+        private int $markEvery = 500,
     ) {
     }
 
@@ -34,7 +35,8 @@ final class Searcher
 
     /**
      * @param  array{0: int, 1: int}|null  $range  byte range [from, to) to search, from a date filter
-     * @return array{entries: array, next_cursor: ?int, progress: float, scanned_bytes: int, skipped_bytes: int}
+     * @param  int  $skip  matches to pass over first (jump to a page); pass "skip_left" back with the cursor
+     * @return array{entries: array, start: int, skip_left: int, next_cursor: ?int, progress: float, scanned_bytes: int, skipped_bytes: int}
      */
     public function search(
         LogIndex $index,
@@ -45,6 +47,7 @@ final class Searcher
         int $limit,
         float $budgetSeconds,
         ?array $range = null,
+        int $skip = 0,
     ): array {
         $needle = strtolower($query);
         $needleLength = strlen($needle);
@@ -56,6 +59,7 @@ final class Searcher
         $rangeLo = max(0, min($range[0] ?? 0, $end));
         $rangeHi = max($rangeLo, min($range[1] ?? $end, $end));
         $hi = $cursor === null ? $rangeHi : max($rangeLo, min($cursor, $rangeHi));
+        $startAt = $hi;
         $levelCode = $level === null ? null : LogIndex::levelCode($level);
         $deadline = microtime(true) + $budgetSeconds;
 
@@ -125,10 +129,14 @@ final class Searcher
                                 $p = $p > 0 ? $this->lastMatch($haystack, $needle, $p - 1) : false;
                                 continue;
                             }
-                            $found[] = $first + $j;
                             $lastStart = $entryStart;
-                            if (count($found) >= $limit) {
-                                break 3;
+                            if ($skip > 0) {
+                                $skip--;
+                            } else {
+                                $found[] = $first + $j;
+                                if (count($found) >= $limit) {
+                                    break 3;
+                                }
                             }
                         }
 
@@ -153,6 +161,8 @@ final class Searcher
 
         return [
             'entries' => $this->reader->read($index, $logPath, $found),
+            'start' => $startAt,
+            'skip_left' => $skip,
             'next_cursor' => $next > $rangeLo ? $next : null,
             'progress' => $span > 0 ? round(1 - ($next - $rangeLo) / $span, 4) : 1.0,
             'scanned_bytes' => $scanned,
@@ -167,8 +177,11 @@ final class Searcher
      * an entry is counted once, and matches inside a hidden secret do not count (so the
      * count is no oracle either). Time-boxed and resumable with the returned cursor.
      *
+     * "marks" are bookmarks for jumping to a search page: [matches counted in this call, cursor],
+     * one per $markEvery matches, for "all" and for each level.
+     *
      * @param  array{0: int, 1: int}|null  $range  byte range [from, to) from a date filter
-     * @return array{levels: array<string, int>, next_cursor: ?int, progress: float, scanned_bytes: int, skipped_bytes: int}
+     * @return array{levels: array<string, int>, marks: array<string, array<int, array{0: int, 1: int}>>, next_cursor: ?int, progress: float, scanned_bytes: int, skipped_bytes: int}
      */
     public function count(LogIndex $index, string $logPath, string $query, ?int $cursor, float $budgetSeconds, ?array $range = null): array
     {
@@ -187,6 +200,8 @@ final class Searcher
         $blockSize = $index->blockSize();
 
         $counts = array_fill(0, count(LogIndex::LEVELS), 0);
+        $total = 0;
+        $marks = [];
         $lastStart = null;
         $scanned = 0;
         $skipped = 0;
@@ -249,8 +264,13 @@ final class Searcher
                                     continue;
                                 }
                             }
-                            $counts[$levels[$j]]++;
                             $lastStart = $entryStart;
+                            if (++$counts[$levels[$j]] % $this->markEvery === 0) {
+                                $marks[LogIndex::LEVELS[$levels[$j]]][] = [$counts[$levels[$j]], $entryStart];
+                            }
+                            if (++$total % $this->markEvery === 0) {
+                                $marks['all'][] = [$total, $entryStart];
+                            }
                         }
 
                         $next = $entryStart - $lo - 1;
@@ -279,6 +299,7 @@ final class Searcher
 
         return [
             'levels' => $byName,
+            'marks' => $marks,
             'next_cursor' => $next > $rangeLo ? $next : null,
             'progress' => $span > 0 ? round(1 - ($next - $rangeLo) / $span, 4) : 1.0,
             'scanned_bytes' => $scanned,

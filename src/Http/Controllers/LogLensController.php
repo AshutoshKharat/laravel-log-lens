@@ -161,6 +161,7 @@ class LogLensController extends Controller
             'level' => ['sometimes', 'nullable', Rule::in(LogIndex::LEVELS)],
             'cursor' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:'.$this->maxPerPage()],
+            'skip' => ['sometimes', 'integer', 'min:0'],
         ] + self::RANGE_RULES);
 
         $log = $this->findOrFail($file);
@@ -191,6 +192,7 @@ class LogLensController extends Controller
                 (int) ($data['limit'] ?? $this->perPage()),
                 (float) $this->config->get('log-lens.search_time_budget', 1.5),
                 $range['bytes'],
+                (int) ($data['skip'] ?? 0),
             )));
         });
     }

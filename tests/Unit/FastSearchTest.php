@@ -182,6 +182,53 @@ class FastSearchTest extends TestCase
         $this->assertSame($expected, $levels);
     }
 
+    /** Search pages: a jump starts at the nearest bookmark from count() and skips the rest. */
+    public function test_jumping_to_a_page_matches_brute_force(): void
+    {
+        $this->fixture();
+        $index = $this->index();
+
+        foreach ([10.0, 0.0] as $budget) {
+            $searcher = new Searcher(new EntryReader(), 1024, null, 7);
+            foreach ([null, 'error', 'info'] as $level) {
+                $all = $this->brute('order', $level, null, null);
+                $key = $level ?? 'all';
+
+                // Bookmarks: [matches before it, cursor]. Counts are per call, so add what came before.
+                $marks = [[0, null]];
+                $base = 0;
+                $cursor = null;
+                do {
+                    $res = $searcher->count($index, $this->log, 'order', $cursor, $budget);
+                    foreach ($res['marks'][$key] ?? [] as [$n, $at]) {
+                        $marks[] = [$base + $n, $at];
+                    }
+                    $base += $level === null ? array_sum($res['levels']) : ($res['levels'][$level] ?? 0);
+                    $cursor = $res['next_cursor'];
+                } while ($cursor !== null);
+                $this->assertSame(count($all), $base);
+                if ($budget > 0) {
+                    $this->assertCount(1 + intdiv(count($all), 7), $marks);
+                }
+
+                foreach ($marks as [$before, $at]) {
+                    foreach ([0, 3] as $skip) {
+                        $found = [];
+                        $left = $skip;
+                        do {
+                            $res = $searcher->search($index, $this->log, 'order', $level, $at, 5 - count($found), $budget, null, $left);
+                            $found = array_merge($found, array_column($res['entries'], 'n'));
+                            $left = $res['skip_left'];
+                            $at = $res['next_cursor'];
+                        } while ($at !== null && count($found) < 5);
+                        $this->assertSame(array_slice($all, $before + $skip, 5), $found);
+                        $at = $marks[array_search($before, array_column($marks, 0), true)][1];
+                    }
+                }
+            }
+        }
+    }
+
     public function test_count_is_resumable_with_tiny_budgets(): void
     {
         $this->fixture();

@@ -248,6 +248,32 @@ class HttpTest extends TestCase
         $this->getJson($this->api("/{$this->id}/search/count?q=a&cursor=-1"))->assertStatus(422);
     }
 
+    public function test_search_can_jump_to_a_page(): void
+    {
+        $all = array_column($this->getJson($this->api("/{$this->id}/search?q=message&limit=50"))->assertOk()->json('entries'), 'n');
+        $this->assertCount(29, $all);
+
+        $first = $this->getJson($this->api("/{$this->id}/search?q=message&limit=5"))->assertOk();
+        $start = $first->json('start');
+        $this->assertSame(filesize($this->tmp.'/logs/laravel.log'), $start);
+
+        $page3 = $this->getJson($this->api("/{$this->id}/search?q=message&limit=5&skip=10"))->assertOk();
+        $this->assertSame(array_slice($all, 10, 5), array_column($page3->json('entries'), 'n'));
+        $this->assertSame(0, $page3->json('skip_left'));
+
+        // New lines written while paging must not move the pages: they start at the same place.
+        file_put_contents($this->tmp.'/logs/laravel.log', self::line(99, 'ERROR', 'message new'), FILE_APPEND);
+        $again = $this->getJson($this->api("/{$this->id}/search?q=message&limit=5&skip=10&cursor={$start}"))->assertOk();
+        $this->assertSame(array_slice($all, 10, 5), array_column($again->json('entries'), 'n'));
+
+        // Past the end: says how many were missing.
+        $this->getJson($this->api("/{$this->id}/search?q=message&skip=100&cursor={$start}"))->assertOk()
+            ->assertJsonPath('entries', [])->assertJsonPath('skip_left', 71)->assertJsonPath('next_cursor', null);
+
+        $this->getJson($this->api("/{$this->id}/search?q=message&skip=-1"))->assertStatus(422);
+        $this->getJson($this->api("/{$this->id}/search?q=message&skip[]=1"))->assertStatus(422);
+    }
+
     /** The skip index is built after the response (terminating callback), not while the viewer waits. */
     public function test_search_builds_the_skip_index_after_responding(): void
     {
