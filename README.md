@@ -36,7 +36,9 @@ composer require ashtra/laravel-log-lens
 
 Open `/log-lens` in your app. It works right away in the `local` environment. Everywhere else access is denied until you define the gate below.
 
-To change settings, publish the config file:
+There is nothing to publish. Most settings can be changed in `.env` (for example `LOG_LENS_PATH=logs`).
+
+Optional: publish the config file only if you need to change something without an `.env` setting, such as the log folders, the middleware or the rate limit:
 
 ```bash
 php artisan vendor:publish --tag=log-lens-config
