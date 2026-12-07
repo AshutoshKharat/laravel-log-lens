@@ -41,7 +41,7 @@ jobs:
       # Old Laravel lines have published advisories; Composer refuses to install them by default.
       # Only for testing compatibility here. Apps on these versions should upgrade.
       - name: Allow end-of-life Laravel in this test job
-        if: matrix.laravel == '9.*' || matrix.laravel == '10.*'
+        if: matrix.laravel == '9.*' || matrix.laravel == '10.*' || matrix.laravel == '11.*'
         run: composer config audit.block-insecure false
 
       - name: Install dependencies

@@ -208,7 +208,11 @@ class LogIndexTest extends TestCase
 
         $pattern = (new \ReflectionClassConstant(LogIndex::class, 'HEADER_PATTERN'))->getValue();
         preg_match_all($pattern, $chunk, $expected, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
-        $actual = (new \ReflectionMethod(LogIndex::class, 'matchLineByLine'))->invoke($this->index(), $chunk);
+        $method = new \ReflectionMethod(LogIndex::class, 'matchLineByLine');
+        if (PHP_VERSION_ID < 80100) {
+            $method->setAccessible(true); // needed on PHP 8.0, deprecated in 8.5
+        }
+        $actual = $method->invoke($this->index(), $chunk);
 
         $this->assertCount(50, $expected);
         $this->assertSame($expected, $actual);

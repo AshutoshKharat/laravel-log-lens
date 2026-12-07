@@ -308,6 +308,9 @@ class InsightsTest extends TestCase
     {
         $this->app->forgetInstance(Schedule::class);
         $register = new \ReflectionMethod(\Ashtra\LogLens\LogLensServiceProvider::class, 'registerSchedule');
+        if (PHP_VERSION_ID < 80100) {
+            $register->setAccessible(true); // needed on PHP 8.0, deprecated in 8.5
+        }
         $register->invoke(new \Ashtra\LogLens\LogLensServiceProvider($this->app));
     }
 

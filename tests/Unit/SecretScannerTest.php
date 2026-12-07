@@ -114,6 +114,9 @@ class SecretScannerTest extends TestCase
         $fast = new SecretScanner(SecretScanner::PII_RULES);
         $full = new SecretScanner(SecretScanner::PII_RULES);
         $prop = new \ReflectionProperty(SecretScanner::class, 'rules');
+        if (PHP_VERSION_ID < 80100) {
+            $prop->setAccessible(true); // needed on PHP 8.0, deprecated in 8.5
+        }
         $rules = $prop->getValue($full);
         foreach ($rules as &$rule) {
             unset($rule['requires']);
