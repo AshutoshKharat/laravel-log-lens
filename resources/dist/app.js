@@ -449,14 +449,49 @@
         });
     }
 
+    // The clipboard API exists only on https and localhost. Elsewhere (http://app.test) use the old way.
+    function copyText(text) {
+        function oldWay() {
+            var focused = document.activeElement;
+            var area = el('textarea', 'copy-area');
+            area.value = text;
+            area.readOnly = true;
+            document.body.appendChild(area);
+            area.focus({ preventScroll: true });
+            area.select();
+            var ok = document.execCommand('copy');
+            area.remove();
+            if (focused) focused.focus({ preventScroll: true });
+            if (!ok) throw new Error('Copy failed');
+        }
+        if (!navigator.clipboard) return new Promise(function (resolve) { oldWay(); resolve(); });
+        return navigator.clipboard.writeText(text).catch(oldWay);
+    }
+
     function copyButton(label, getText) {
-        var btn = el('button', 'btn small ghost', label);
+        var btn = el('button', 'btn small ghost copy', label);
+        var timer = null;
         btn.type = 'button';
+        function show(text, cls) {
+            btn.style.minWidth = btn.offsetWidth + 'px'; // no jump when the text gets shorter
+            btn.classList.remove('copied', 'failed');
+            void btn.offsetWidth; // restart the animation on a second click
+            btn.classList.add(cls);
+            btn.textContent = text;
+            if (cls === 'copied') {
+                var icon = svg('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+                icon.appendChild(svg('path', { d: 'M3 8.5 6.5 12 13 4.5', pathLength: 1 }));
+                btn.prepend(icon);
+            }
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                btn.classList.remove('copied', 'failed');
+                btn.textContent = label;
+                btn.style.minWidth = '';
+            }, 1600);
+        }
         btn.addEventListener('click', function () {
-            navigator.clipboard.writeText(getText()).then(function () {
-                btn.textContent = 'Copied';
-                setTimeout(function () { btn.textContent = label; }, 1200);
-            }).catch(function () { btn.textContent = 'Copy failed'; });
+            copyText(getText()).then(function () { show('Copied', 'copied'); }, function () { show('Copy failed', 'failed'); });
         });
         return btn;
     }

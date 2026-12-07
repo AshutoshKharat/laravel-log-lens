@@ -185,6 +185,14 @@ select::-ms-expand { display: none; }
 .btn.ghost:hover { background: var(--hover); }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .btn:disabled, select:disabled { opacity: .5; cursor: default; }
+.btn.copy { transition: background-color .15s, border-color .15s, color .15s; }
+.btn.copy.copied, .btn.copy.copied:hover { background: #15803d; border-color: #15803d; color: #fff; animation: copy-pop .3s ease-out; }
+.btn.copy.failed, .btn.copy.failed:hover { border-color: var(--danger); color: var(--danger); }
+.btn.copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.btn.copy path { stroke-dasharray: 1; animation: copy-tick .3s .08s ease-out backwards; }
+@keyframes copy-pop { 40% { transform: scale(1.08); } }
+@keyframes copy-tick { from { stroke-dashoffset: 1; } }
+.copy-area { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; }
 .pager input { height: 30px; }
 
 .filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
@@ -334,7 +342,7 @@ select::-ms-expand { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
     .loader::before { animation: none; left: 0; width: 100%; opacity: .6; }
-    .sk::after, #refresh-view.busy .icon { animation: none; }
+    .sk::after, #refresh-view.busy .icon, .btn.copy, .btn.copy.copied, .btn.copy path { animation: none; transition: none; }
 }
 @media (max-width: 800px) { .skeleton { grid-template-columns: 70px minmax(0, 1fr); } .sk-time { display: none; } }
 

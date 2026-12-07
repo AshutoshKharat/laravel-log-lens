@@ -130,6 +130,9 @@ final class LogIndex
                 // If the last scan finished, the saved index is valid: serve it (at most a few
                 // appended bytes behind) instead of making every viewer wait.
                 $this->meta = $this->loadMeta();
+                if ($this->meta['mask_sig'] !== $this->maskSignature()) {
+                    return ['complete' => false, 'progress' => 0.0]; // made with old masking rules, being rebuilt
+                }
                 $progress = $this->progress();
 
                 return ['complete' => $progress >= 1.0, 'progress' => $progress];
@@ -887,13 +890,14 @@ final class LogIndex
     private function reset(): void
     {
         $this->closeReaders();
+        @unlink($this->dir.'/meta.json'); // first: other requests must not trust it while the rest is deleted
         @unlink($this->dir.'/issues.json');
         @unlink($this->blocksPath());
+        @unlink($this->spansPath());
         @unlink($this->entriesPath());
         foreach (array_keys(self::LEVELS) as $code) {
             @unlink($this->levelPath($code));
         }
-        @unlink($this->dir.'/meta.json');
         $this->meta = $this->freshMeta();
     }
 
@@ -978,7 +982,10 @@ final class LogIndex
     {
         $fh = @fopen($path, 'rb');
         if ($fh === false) {
-            throw new RuntimeException('Log index is missing. Reload the page to rebuild it.');
+            clearstatcache(true, $path);
+            throw is_file($path)
+                ? new RuntimeException('Cannot read the log index.')
+                : new IndexMissing('Log index is missing. Reload the page to rebuild it.');
         }
 
         return $fh;

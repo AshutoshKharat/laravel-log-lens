@@ -13,6 +13,7 @@ use Ashtra\LogLens\Audit\AuditLog;
 use Ashtra\LogLens\Index\EntryReader;
 use Ashtra\LogLens\Issues\IssueStateStore;
 use Ashtra\LogLens\Index\IndexManager;
+use Ashtra\LogLens\Index\IndexMissing;
 use Ashtra\LogLens\Index\LogIndex;
 use Ashtra\LogLens\Index\Paginator;
 use Ashtra\LogLens\Index\SecretFinder;
@@ -732,6 +733,8 @@ class LogLensController extends Controller
             return $fn();
         } catch (HttpExceptionInterface $e) {
             throw $e; // abort(404) etc. keep their status (they extend RuntimeException too)
+        } catch (IndexMissing $e) {
+            return $this->indexing(['progress' => 0.0]); // the page asks again by itself
         } catch (RuntimeException $e) {
             report($e);
 

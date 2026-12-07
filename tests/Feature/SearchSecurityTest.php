@@ -132,6 +132,48 @@ class SearchSecurityTest extends TestCase
         }
     }
 
+    /** After an update changes the masking rules, the old index must not be served while another request rebuilds it. */
+    public function test_index_with_old_masking_rules_is_not_served_while_locked(): void
+    {
+        $id = $this->writeLog(self::filler(50));
+        $this->getJson($this->api("/{$id}/entries"))->assertOk();
+        $meta = $this->tmp."/index/{$id}/meta.json";
+        file_put_contents($meta, json_encode(['mask_sig' => 'old'] + json_decode(file_get_contents($meta), true)));
+
+        $lock = fopen($this->tmp."/index/{$id}/lock", 'c');
+        flock($lock, LOCK_EX);
+        try {
+            $this->getJson($this->api("/{$id}/entries"))->assertStatus(202);
+            $this->getJson($this->api("/{$id}/timeline"))->assertStatus(202);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+        $this->getJson($this->api("/{$id}/entries"))->assertOk()->assertJsonPath('total', 50);
+    }
+
+    /** Another request deletes the index files (rebuild after rotation) just after this one read meta.json. */
+    public function test_index_files_deleted_by_a_rebuild_mean_indexing_not_an_error(): void
+    {
+        $id = $this->writeLog(self::filler(50));
+        $this->getJson($this->api("/{$id}/entries"))->assertOk();
+        $dir = $this->tmp."/index/{$id}";
+        array_map('unlink', array_merge(glob($dir.'/level-*.bin'), [$dir.'/entries.bin']));
+
+        $lock = fopen($dir.'/lock', 'c');
+        flock($lock, LOCK_EX);
+        try {
+            foreach (['entries', 'timeline', 'search?q=home'] as $path) {
+                $this->getJson($this->api("/{$id}/{$path}"))->assertStatus(202)->assertJsonPath('indexing', true);
+            }
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+        $this->getJson($this->api("/{$id}/timeline"))->assertOk();
+        $this->getJson($this->api("/{$id}/entries"))->assertOk()->assertJsonPath('total', 50);
+    }
+
     public function test_odd_date_inputs_never_crash(): void
     {
         $id = $this->writeLog(self::filler(20));
